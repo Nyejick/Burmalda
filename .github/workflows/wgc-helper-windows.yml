@@ -1,0 +1,59 @@
+name: WGC helper Windows build
+
+on:
+  push:
+    paths:
+      - 'native/WgcHelper/**'
+      - 'screenshot_mcp_server/gateway.py'
+      - 'pyproject.toml'
+      - 'scripts/verify_wgc_wheel.py'
+      - 'tests/test_wgc_package_discovery.py'
+      - '.github/workflows/wgc-helper-windows.yml'
+  pull_request:
+    paths:
+      - 'native/WgcHelper/**'
+      - 'screenshot_mcp_server/gateway.py'
+      - 'pyproject.toml'
+      - 'scripts/verify_wgc_wheel.py'
+      - 'tests/test_wgc_package_discovery.py'
+      - '.github/workflows/wgc-helper-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package x64 WGC helper
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Set up Python for wheel packaging
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore, build, and verify .NET outputs
+        shell: pwsh
+        run: .\native\WgcHelper\build.ps1 -Configuration Release
+
+      - name: Build the Python wheel with the helper and verify its contents
+        shell: pwsh
+        run: .\native\WgcHelper\package-wheel.ps1 -Configuration Release
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wgc-helper-win-x64
+          path: artifacts/wgc-helper/
+          if-no-files-found: error
+          retention-days: 14

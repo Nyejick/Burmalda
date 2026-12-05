@@ -1,0 +1,284 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
+using Windows.Graphics;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+
+namespace ScreenObservation.WgcHelper;
+
+internal sealed class WgcCapture : IDisposable
+{
+    private const int MaxSide = 7680;
+    private const long MaxPixels = 16_777_216;
+    private const int MaxJpegBytes = 8 * 1024 * 1024;
+    private const int FramePoolBufferCount = 1;
+    private const int FrameArrivalTimeoutSeconds = 10;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    private readonly object _gate = new();
+    private readonly Direct3D11Helper _device;
+    private readonly string _gatewayUrl;
+    private readonly string _token;
+    private readonly Action<string> _report;
+    private Direct3D11CaptureFramePool? _framePool;
+    private GraphicsCaptureSession? _session;
+    private string? _pendingRequestId;
+    private CancellationTokenSource? _frameArrivalTimeout;
+    private CancellationTokenSource? _uploadCancellation;
+    private bool _requestClaimed;
+    private bool _frameCallbackClaimed;
+    private bool _disposed;
+
+    public WgcCapture(GraphicsCaptureItem item, string gatewayUrl, string token, Action<string> report)
+    {
+        _gatewayUrl = gatewayUrl.TrimEnd('/');
+        _token = token;
+        _report = report;
+        _device = Direct3D11Helper.Create();
+        try
+        {
+            _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                _device.WinRtDevice,
+                DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                FramePoolBufferCount,
+                item.Size);
+            _framePool.FrameArrived += OnFrameArrived;
+            _session = _framePool.CreateCaptureSession(item);
+        }
+        catch
+        {
+            if (_framePool is not null)
+            {
+                _framePool.FrameArrived -= OnFrameArrived;
+                _framePool.Dispose();
+            }
+            _device.Dispose();
+            throw;
+        }
+    }
+
+    public void RequestOneFrame(string requestId)
+    {
+        GraphicsCaptureSession session;
+        CancellationTokenSource arrivalTimeout;
+        lock (_gate)
+        {
+            if (_disposed || _requestClaimed || string.IsNullOrWhiteSpace(requestId) || _session is null)
+            {
+                return;
+            }
+
+            _requestClaimed = true;
+            _pendingRequestId = requestId;
+            session = _session;
+            _frameArrivalTimeout = arrivalTimeout = new CancellationTokenSource();
+        }
+
+        _ = StopIfNoFrameArrivesAsync(arrivalTimeout);
+        try
+        {
+            session.StartCapture();
+        }
+        catch (Exception ex)
+        {
+            _report($"Не удалось запустить однокадровый WGC: {ex.Message}");
+            Dispose();
+        }
+    }
+
+    private async Task StopIfNoFrameArrivesAsync(CancellationTokenSource timeout)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(FrameArrivalTimeoutSeconds), timeout.Token);
+            lock (_gate)
+            {
+                if (_disposed || _frameCallbackClaimed || !ReferenceEquals(_frameArrivalTimeout, timeout))
+                {
+                    return;
+                }
+
+                _frameCallbackClaimed = true;
+                _pendingRequestId = null;
+                _frameArrivalTimeout = null;
+            }
+
+            _report("WGC не выдал кадр за 10 секунд; однокадровая попытка завершена без повтора.");
+            Dispose();
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            // A frame arrival or an explicit stop cancelled the one-shot watchdog.
+        }
+        finally
+        {
+            timeout.Dispose();
+        }
+    }
+
+    private async void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
+    {
+        Direct3D11CaptureFrame? frame = null;
+        string? requestId = null;
+        byte[]? jpegData = null;
+        CancellationTokenSource? uploadCancellation = null;
+        var ownsOneShot = false;
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed || _frameCallbackClaimed || _pendingRequestId is null)
+                {
+                    return;
+                }
+
+                _frameCallbackClaimed = true;
+                requestId = _pendingRequestId;
+                _pendingRequestId = null;
+                _frameArrivalTimeout?.Cancel();
+                _frameArrivalTimeout = null;
+                _uploadCancellation = uploadCancellation = new CancellationTokenSource();
+                ownsOneShot = true;
+            }
+
+            try
+            {
+                frame = sender.TryGetNextFrame();
+            }
+            finally
+            {
+                StopCaptureSession();
+            }
+
+            if (frame is null)
+            {
+                _report("WGC не вернул кадр; однокадровая попытка завершена без повтора.");
+                return;
+            }
+
+            var size = frame.ContentSize;
+            if (size.Width < 1 || size.Height < 1)
+            {
+                _report("WGC вернул кадр с недопустимым размером; однокадровая попытка завершена.");
+                return;
+            }
+            if (size.Width > MaxSide || size.Height > MaxSide || (long)size.Width * size.Height > MaxPixels)
+            {
+                _report("Размер выбранного источника превышает лимит локального обработчика; кадр не отправлен.");
+                return;
+            }
+
+            jpegData = await EncodeJpegAsync(frame);
+            frame.Dispose();
+            frame = null;
+            uploadCancellation!.Token.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (_disposed) return;
+            }
+            if (jpegData.Length > MaxJpegBytes)
+            {
+                _report("JPEG-кадр больше лимита 8 MiB и не был отправлен.");
+                return;
+            }
+
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{_gatewayUrl}/api/native/frames/{Uri.EscapeDataString(requestId!)}");
+            request.Headers.Add("X-Capture-Token", _token);
+            request.Content = new ByteArrayContent(jpegData);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            using var response = await Http.SendAsync(request, uploadCancellation.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                var detail = await response.Content.ReadAsStringAsync();
+                _report($"Локальный сервер отклонил единственный кадр (HTTP {(int)response.StatusCode}): {detail}");
+                return;
+            }
+            _report($"Один кадр {size.Width}×{size.Height} передан локальному MCP-серверу; WGC остановлен.");
+        }
+        catch (ObjectDisposedException)
+        {
+            // Pause/stop can dispose the capture session while a worker callback is draining.
+        }
+        catch (OperationCanceledException) when (uploadCancellation?.IsCancellationRequested == true)
+        {
+            // Pause/stop cancels the native upload and its in-memory JPEG buffer lifetime.
+        }
+        catch (Exception ex)
+        {
+            _report($"Ошибка однокадрового WGC: {ex.Message}");
+        }
+        finally
+        {
+            frame?.Dispose();
+            if (jpegData is not null) Array.Clear(jpegData, 0, jpegData.Length);
+            if (ownsOneShot)
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_uploadCancellation, uploadCancellation)) _uploadCancellation = null;
+                }
+                uploadCancellation?.Dispose();
+                Dispose();
+            }
+        }
+    }
+
+    private void StopCaptureSession()
+    {
+        lock (_gate)
+        {
+            if (_framePool is not null)
+            {
+                _framePool.FrameArrived -= OnFrameArrived;
+            }
+            _session?.Dispose();
+            _session = null;
+        }
+    }
+
+    private static async Task<byte[]> EncodeJpegAsync(Direct3D11CaptureFrame frame)
+    {
+        using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
+        using var stream = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, stream);
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync();
+        if (stream.Size < 1 || stream.Size > MaxJpegBytes)
+        {
+            throw new InvalidOperationException("Encoded JPEG is empty or exceeds the 8 MiB limit.");
+        }
+
+        stream.Seek(0);
+        using var reader = new DataReader(stream.GetInputStreamAt(0));
+        await reader.LoadAsync((uint)stream.Size);
+        var bytes = new byte[checked((int)reader.UnconsumedBufferLength)];
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _pendingRequestId = null;
+            _frameArrivalTimeout?.Cancel();
+            _frameArrivalTimeout = null;
+            _uploadCancellation?.Cancel();
+            if (_framePool is not null)
+            {
+                _framePool.FrameArrived -= OnFrameArrived;
+            }
+            _session?.Dispose();
+            _framePool?.Dispose();
+            _session = null;
+            _framePool = null;
+            _device.Dispose();
+        }
+    }
+}

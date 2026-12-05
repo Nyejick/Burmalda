@@ -1,0 +1,3 @@
+[console_scripts]
+screenshot_mcp_server-client = screenshot_mcp_server.client.app:main
+screenshot_mcp_server-server = screenshot_mcp_server.server.stdio:main

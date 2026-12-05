@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Наблюдение за экраном — локальная панель</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">Локальная панель прототипа</p>
+      <h1>Наблюдение за экраном</h1>
+      <p class="intro">Захват выключен по умолчанию. После запуска сессии выберите источник в системном диалоге Windows (WGC) или используйте браузерный fallback.</p>
+    </header>
+
+    <section class="status-card" aria-live="polite">
+      <div class="status-line">
+        <span id="status-dot" class="dot" aria-hidden="true"></span>
+        <strong id="status-title">Проверяем состояние…</strong>
+      </div>
+      <p id="status-detail">Экран не захватывается, пока вы не нажмёте кнопку выбора и не подтвердите источник.</p>
+      <p class="source" id="source-label"></p>
+    </section>
+
+    <section class="controls" aria-label="Управление захватом">
+      <button id="native-button" class="primary" type="button" hidden disabled>Выбрать источник в Windows</button>
+      <button id="share-button" class="secondary" type="button" disabled>Выбрать через браузер</button>
+      <button id="stop-button" class="secondary" type="button" disabled>Остановить</button>
+    </section>
+    <p id="message" class="message" role="status"></p>
+
+    <section id="preview-card" class="preview-card">
+      <div class="preview-heading">
+        <h2>Локальный предпросмотр</h2>
+        <span class="local-badge">только в этом браузере</span>
+      </div>
+      <video id="preview" autoplay muted playsinline aria-label="Предпросмотр выбранного окна или экрана"></video>
+      <p class="caption">В браузерном режиме видеопоток остаётся в этой вкладке. В обоих режимах на локальный MCP-сервер передаётся только один JPEG после отдельного запроса <code>get_current_frame</code>.</p>
+    </section>
+
+    <details>
+      <summary>Как работает прототип и его ограничения</summary>
+      <ul>
+        <li>Нативный режим открывает системный picker Windows Graphics Capture; браузерный fallback использует системный picker браузера. Пользователь сам выбирает источник и подтверждает доступ.</li>
+        <li>Сервер слушает только <code>127.0.0.1</code>. Кадры не записываются на диск и хранятся в памяти только до следующего кадра, паузы или остановки.</li>
+        <li>Нативная кнопка доступна только если Windows helper собран/настроен. Если helper отсутствует или WGC не поддерживается, можно выбрать браузерный fallback.</li>
+        <li>Захват экрана не даёт разрешения на управление мышью или клавиатурой. Таких функций здесь нет.</li>
+      </ul>
+    </details>
+
+    <footer>Остановите сессию в любой момент этой кнопкой или через MCP. После остановки текущий кадр удаляется из памяти сессии.</footer>
+  </main>
+</body>
+</html>

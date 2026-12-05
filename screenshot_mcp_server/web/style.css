@@ -1,0 +1,49 @@
+* { box-sizing: border-box; }
+:root {
+  color-scheme: light;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172033;
+  background: #f4f6fb;
+  font-synthesis: none;
+}
+body { margin: 0; min-width: 320px; }
+.shell { width: min(900px, calc(100% - 32px)); margin: 36px auto 56px; }
+.eyebrow { margin: 0 0 10px; color: #596b93; font-size: .76rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.05; letter-spacing: -.04em; }
+.intro { max-width: 690px; margin: 16px 0 24px; color: #56627a; line-height: 1.6; }
+.status-card, .preview-card, details { border: 1px solid #dce2ef; border-radius: 18px; background: #fff; box-shadow: 0 10px 30px rgba(31, 47, 86, .05); }
+.status-card { padding: 20px 22px; }
+.status-line { display: flex; align-items: center; gap: 11px; }
+.status-line strong { font-size: 1.08rem; }
+.dot { width: 12px; height: 12px; flex: 0 0 12px; border-radius: 50%; background: #8a94a8; box-shadow: 0 0 0 4px #edf0f6; }
+.dot.active { background: #16936b; box-shadow: 0 0 0 4px #dff5ec; }
+.dot.waiting { background: #d88b17; box-shadow: 0 0 0 4px #fff0d4; }
+.dot.paused, .dot.stopped { background: #6c7690; }
+.status-card p { margin: 10px 0 0 23px; color: #5f6a80; line-height: 1.5; }
+.status-card .source { color: #273759; font-weight: 650; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 0; }
+button { appearance: none; border: 0; border-radius: 11px; padding: 12px 17px; font: inherit; font-weight: 700; cursor: pointer; transition: transform .12s ease, opacity .12s ease; }
+button:not(:disabled):active { transform: translateY(1px); }
+button:disabled { cursor: not-allowed; opacity: .45; }
+.primary { background: #284fc4; color: white; }
+.secondary { border: 1px solid #d7deed; background: #fff; color: #263656; }
+.message { min-height: 1.5em; margin: 9px 2px 16px; color: #a04434; font-size: .92rem; }
+.preview-card { padding: 17px; }
+.preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+h2 { margin: 0; font-size: 1.05rem; }
+.local-badge { border-radius: 999px; padding: 5px 9px; background: #e8f5ee; color: #16704f; font-size: .75rem; font-weight: 700; white-space: nowrap; }
+video { display: block; width: 100%; max-height: 54vh; min-height: 190px; border-radius: 11px; background: #111827; object-fit: contain; }
+.caption { margin: 12px 2px 1px; color: #626e84; font-size: .9rem; line-height: 1.55; }
+code { border-radius: 4px; padding: 1px 4px; background: #f0f2f8; color: #34466e; font-size: .9em; }
+details { margin-top: 16px; padding: 15px 18px; color: #59657b; line-height: 1.55; }
+summary { color: #263656; font-weight: 700; cursor: pointer; }
+ul { padding-left: 21px; }
+li + li { margin-top: 7px; }
+footer { margin: 18px 3px; color: #718098; font-size: .85rem; line-height: 1.5; }
+@media (max-width: 560px) {
+  .shell { margin-top: 24px; }
+  .status-card { padding: 17px; }
+  .status-card p { margin-left: 0; }
+  .preview-heading { align-items: flex-start; flex-direction: column; }
+  video { min-height: 160px; }
+}
